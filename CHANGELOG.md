@@ -9,8 +9,9 @@
 - Check settings after writes and guard lamp startup, cooling and blanking.
 - Update automations before upgrading: use `panasonic_projector.read_status`
   for fresh readings. See the README for the migration example.
-- Known limitations: input may still be unavailable 11 seconds after startup.
-  Rapid freeze or picture mode changes can require a later status check.
+- Check again after warm-up when power is on but video settings are not ready.
+  Allow freeze and picture mode changes to settle before verifying them.
+  Only status queries are repeated.
 
 ## 0.4.0
 

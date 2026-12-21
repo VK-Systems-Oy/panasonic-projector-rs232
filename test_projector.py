@@ -37,6 +37,148 @@ FIRST = str(serial_proxy.build_url(PROXY, port_name="RS-232 Port 1"))
 
 
 class ProtocolTest(unittest.IsolatedAsyncioTestCase):
+    async def test_warmup_and_delayed_settings_on_wire(self):
+        """A slow projector must never see a repeated control frame."""
+        monitor = Monitor(Mock(loop=asyncio.get_running_loop()), Mock(), URL)
+        expected = [
+            ("QPW", "001"),
+            ("QIN", "ER401"),
+            ("QPW", "001"),
+            ("QIN", "HD1"),
+            ("QPM", "709"),
+            ("OFZ:1", "OFZ"),
+            ("QFZ", "0"),
+            ("QFZ", "1"),
+            ("VPM:NOR", "VPM"),
+            ("QPW", "001"),
+            ("QIN", "HD1"),
+            ("QPM", "709"),
+            ("QPW", "001"),
+            ("QIN", "HD1"),
+            ("QPM", "NOR"),
+        ]
+
+        def connect(**kwargs):
+            reader, writer = asyncio.StreamReader(), Mock(drain=AsyncMock())
+
+            def answer(frame):
+                command, reply = expected.pop(0)
+                self.assertEqual(frame, b"\x02" + command.encode() + b"\x03")
+                reader.feed_data(b"\x02" + reply.encode() + b"\x03")
+
+            writer.write.side_effect = answer
+            return reader, writer
+
+        with (
+            patch(
+                "custom_components.panasonic_projector.resolve_port", return_value=URL
+            ),
+            patch.object(p, "open_serial_connection", side_effect=connect),
+            patch.object(p, "RETRY_DELAY", 0),
+            patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep,
+        ):
+            await monitor.verify_power(True)
+            self.assertEqual(monitor.reading.source, "HDMI 1")
+            self.assertEqual(await monitor.setting("freeze", "On"), "On")
+            self.assertEqual(await monitor.setting("picture_mode", "Normal"), "Normal")
+            self.assertEqual(
+                [c.args[0] for c in sleep.await_args_list], [11, 11, 1, 1, 1, 1]
+            )
+        self.assertFalse(expected)
+        await monitor.close()
+
+    async def test_warmup_readback(self):
+        monitor = Monitor(Mock(loop=asyncio.get_running_loop()), Mock(), URL)
+        partial = p.Reading(p.Status.ERROR, power=True)
+        ready = p.Reading(p.Status.ON, "HDMI 1", "Rec. 709", power=True)
+        for first, on, expected in (
+            (partial, True, 2),
+            (p.Reading(p.Status.SILENT, power=True), True, 2),
+            (ready, True, 1),
+            (partial, False, 1),
+            (p.Reading(p.Status.SILENT), True, 1),
+            (p.Reading(p.Status.LINK, power=True), True, 1),
+            (p.Reading(p.Status.OFF, power=False), True, 1),
+        ):
+            with (
+                self.subTest(first=first, on=on),
+                patch(
+                    "custom_components.panasonic_projector.resolve_port",
+                    return_value=URL,
+                ),
+                patch.object(
+                    monitor.projector, "read", side_effect=[first, ready]
+                ) as read,
+                patch.object(asyncio, "sleep", new_callable=AsyncMock) as sleep,
+            ):
+                await monitor.verify_power(on)
+                self.assertEqual(read.await_count, expected)
+                self.assertEqual(
+                    [c.args[0] for c in sleep.await_args_list],
+                    [11 if on else 2] * expected,
+                )
+                self.assertIs(monitor.reading, ready if expected == 2 else first)
+        await monitor.close()
+
+    async def test_warmup_abandoned(self):
+        for blank in (False, True):
+            monitor = Monitor(Mock(), Mock(), URL)
+            monitor.reading = p.Reading(p.Status.ERROR, power=True)
+
+            async def delay(_seconds, monitor=monitor, blank=blank):
+                if refresh.await_count:
+                    if blank:
+                        monitor.projector.pause_poll = True
+                    else:
+                        monitor.reading = p.Reading(p.Status.OFF, power=False)
+
+            with (
+                patch.object(
+                    monitor, "refresh", return_value=monitor.reading
+                ) as refresh,
+                patch.object(asyncio, "sleep", side_effect=delay),
+            ):
+                await monitor.verify_power(True)
+                refresh.assert_awaited_once()
+
+    async def test_delayed_settings(self):
+        for name, requested, old, frame in (
+            ("freeze", "On", "Off", "OFZ:1"),
+            ("picture_mode", "Normal", "Rec. 709", "VPM:NOR"),
+        ):
+            for outcome in ("settled", "unchanged", "blank", "closed", "missing"):
+                monitor = Monitor(Mock(), Mock(), URL)
+
+                async def delay(_seconds, monitor=monitor, outcome=outcome):
+                    monitor.projector.pause_poll = outcome == "blank"
+                    monitor.projector.closed = outcome == "closed"
+
+                with (
+                    self.subTest(name=name, outcome=outcome),
+                    patch.object(monitor, "command", new_callable=AsyncMock) as send,
+                    patch.object(
+                        monitor,
+                        "read_setting",
+                        side_effect=[
+                            None if outcome == "missing" else old,
+                            requested if outcome == "settled" else old,
+                        ],
+                    ) as read,
+                    patch.object(asyncio, "sleep", side_effect=delay),
+                ):
+                    if outcome == "settled":
+                        self.assertEqual(
+                            await monitor.setting(name, requested), requested
+                        )
+                    else:
+                        with self.assertRaises(HomeAssistantError):
+                            await monitor.setting(name, requested)
+                    send.assert_awaited_once_with(frame)
+                    self.assertEqual(
+                        read.await_count,
+                        2 if outcome in ("settled", "unchanged") else 1,
+                    )
+
     async def test_control_timing_and_cleanup(self):
         hass = Mock(loop=asyncio.get_running_loop())
         entry = Mock()
@@ -479,7 +621,8 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         monitor = entry.runtime_data
         self.assertTrue(monitor.projector.pause_poll)
         count = len(api.commands)
-        await monitor.verify_power(0)
+        with patch.object(asyncio, "sleep", new_callable=AsyncMock):
+            await monitor.verify_power(True)
         self.assertEqual(len(api.commands), count)
         with self.assertRaises(HomeAssistantError):
             await call("remote", "send_command", remote, command="blank")
@@ -513,7 +656,8 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HomeAssistantError):
             await call(DOMAIN, "read_status")
         monitor.projector.retry_after = 0
-        await monitor.verify_power(0)
+        with patch("custom_components.panasonic_projector.RETRY_DELAY", 0):
+            await monitor.verify_power(True)
         self.assertTrue(hass.states.is_state(power, "on"))
         await call("media_player", "turn_off")
         with self.assertRaises(HomeAssistantError):

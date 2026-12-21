@@ -107,13 +107,18 @@ After power on, commands are blocked for 11 seconds. After power off, this
 entry rejects power on for 85 seconds. These timers start when sending the
 command and reset on entry reload. The projector also protects its lamp.
 After acknowledged power changes a status check runs after 11 or 2 seconds,
-respectively. Power remains unknown until an actual reply. Use explicit on
+respectively. If the startup check confirms power on but the input or picture
+reply is missing or invalid, a single additional read runs 11 seconds later.
+A newer reading or a BLANK pause cancels that check. Power remains unknown
+until an actual reply. Use explicit on
 or off when the state is unknown. A failed acknowledgment can mean that the
-command ran but the reply was lost. Commands are never retried automatically.
+command ran but the reply was lost. Control commands are never repeated automatically.
 
 Use `select.select_option` or `switch.turn_on` / `switch.turn_off` for settings.
-Changes to input and settings are read back. An unexpected value raises
-an error. Extended settings are refreshed on demand and expire within 60 seconds.
+Changes to input and settings are read back. Freeze and picture mode changes
+have a one-second settling time before verification. If the reported value
+still differs, the integration checks once more one second later. A persistent
+mismatch raises an error. Extended settings expire within 60 seconds.
 
 `remote.send_command` accepts one key or a list: `menu`, `enter`, `back`,
 `up`, `down`, `left`, `right`, `lens`, `default`, `function`, `blank`,
@@ -171,8 +176,9 @@ automations before removing obsolete registry entries.
 ## Troubleshooting
 
 - **Power on but no source:** the PT-AT6000E sometimes reported power before
-  the input was ready at the 11-second check. Wait another 11 seconds and use
-  **Read status**. An incomplete `read_status` action raises an error.
+  the input was ready at the 11-second check. Allow the second check to finish.
+  If you turned on the projector externally, use **Read status** after warm-up.
+  An incomplete `read_status` action raises an error.
 - **Setting not confirmed:** rapid freeze changes and picture mode changes
   may take time. Allow a few seconds and check extended status before retrying.
 - **No response:** check standby and lamp startup. Wait at least 11 seconds

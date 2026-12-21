@@ -140,6 +140,9 @@ CONTROLS = {
 }
 REPLY_TIMEOUT = 2.0
 RETRY_DELAY = 11.0
+# Acknowledgement can precede the actual picture change. Keep the port
+# reserved while the projector applies these two settings.
+SETTING_SETTLE = 1.0
 
 
 class Status(StrEnum):
@@ -341,7 +344,10 @@ class Projector:
                 self.retry_after = loop.time() + RETRY_DELAY
             if command == "POF":
                 self.cool_until = loop.time() + 85
-            return response(command, await frame(reader, writer, command))
+            reply = response(command, await frame(reader, writer, command))
+            if command.startswith(("OFZ:", "VPM:")):
+                await asyncio.sleep(SETTING_SETTLE)
+            return reply
 
     async def read(self, *, power_only: bool = False) -> Reading:
         try:

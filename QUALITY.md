@@ -61,7 +61,8 @@ Home Assistant [selects new built-in integrations by invitation](https://contrib
   installation and updates through Marketplace before catalog submission.
 - PT-AT6000E: manual installation, connection test, power, input and picture
   reads verified on hardware. Marketplace installation verified on 0.4.0.
-  Version 0.5.0 was installed manually and tested on the PT-AT6000E.
+  The initial 0.5.0 build was installed manually and tested on the PT-AT6000E.
+  Subsequent timing changes have simulated serial coverage only.
   See the README for hardware coverage and timing limitations. Verify the
   Marketplace update from 0.4.0 after publication.
   PT-AE8000U hardware behavior remains unverified.

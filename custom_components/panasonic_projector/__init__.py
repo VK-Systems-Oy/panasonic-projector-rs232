@@ -19,6 +19,7 @@ from homeassistant.helpers.typing import ConfigType
 from .actions import register
 from .const import DOMAIN, available_port, proxy_endpoint
 from .protocol import (
+    RETRY_DELAY,
     SETTINGS,
     CommandError,
     Projector,
@@ -128,16 +129,24 @@ class Monitor:
         if self.followup:
             self.followup.cancel()
         self.followup = self.entry.async_create_background_task(
-            self.hass, self.verify_power(11 if on else 2), "Verify projector power"
+            self.hass, self.verify_power(on), "Verify projector power"
         )
 
-    async def verify_power(self, delay: float) -> None:
-        await asyncio.sleep(delay)
-        if not self.projector.pause_poll:
+    async def verify_power(self, on: bool) -> None:
+        """Check once more if the lamp is on but the video path isn't ready."""
+        await asyncio.sleep(RETRY_DELAY if on else 2)
+        if self.projector.pause_poll:
+            return
+        first = await self.refresh()
+        if not (on and first.power and first.status in (Status.ERROR, Status.SILENT)):
+            return
+        # Respect the serial retry guard. A newer observation supersedes this one.
+        await asyncio.sleep(RETRY_DELAY)
+        if self.reading is first and not self.projector.pause_poll:
             await self.refresh()
 
     async def setting(self, name: str, option: str | None = None) -> str:
-        _, query, options = SETTINGS[name]
+        _, _, options = SETTINGS[name]
         if option is not None:
             code = next((k for k, v in options.items() if v == option), None)
             if code is None:
@@ -145,26 +154,34 @@ class Monitor:
                     translation_domain=DOMAIN, translation_key="invalid_setting"
                 )
             await self.command(setting_command(name, code))
+        value = await self.read_setting(name)
+        if (
+            option is not None
+            and value is not None
+            and value != option
+            and name in ("picture_mode", "freeze")
+        ):
+            # Only a valid but different value warrants a second read. Never
+            # repeat a write, or resume a paused projector for a delayed check.
+            await asyncio.sleep(1)
+            if not self.projector.pause_poll and not self.projector.closed:
+                value = await self.read_setting(name)
+        if value is None or option is not None and value != option:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unconfirmed"
+            )
+        return value
+
+    async def read_setting(self, name: str) -> str | None:
+        """Publish the actual value, including when a write did not take effect."""
         if name == "picture_mode":
-            result = await self.refresh()
-            if (
-                result.picture is None
-                or option is not None
-                and result.picture != option
-            ):
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="unconfirmed"
-                )
-            return result.picture
+            return (await self.refresh()).picture
+        _, query, options = SETTINGS[name]
         self.clear_setting(name)
         value = options[await self.command(query)]
         self.settings[name] = value
         self.timers[name] = self.hass.loop.call_later(EXPIRY, self.clear_setting, name)
         self.notify()
-        if option is not None and value != option:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="unconfirmed"
-            )
         return value
 
     def publish(self, reading: Reading) -> None:
