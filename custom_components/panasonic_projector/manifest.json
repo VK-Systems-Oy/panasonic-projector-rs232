@@ -1,0 +1,16 @@
+{
+  "domain": "panasonic_projector",
+  "name": "Panasonic Projector RS-232",
+  "after_dependencies": ["esphome", "usb"],
+  "categories": ["media_entertainment.tv_streaming"],
+  "codeowners": ["@rvk"],
+  "config_flow": true,
+  "connectivity": ["serial"],
+  "documentation": "https://github.com/VK-Systems-Oy/panasonic-projector-rs232",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/VK-Systems-Oy/panasonic-projector-rs232/issues",
+  "loggers": ["serialx"],
+  "requirements": ["serialx>=1.15.1"],
+  "version": "0.4.0"
+}

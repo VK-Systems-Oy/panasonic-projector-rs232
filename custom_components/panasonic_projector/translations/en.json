@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Panasonic Projector RS-232",
+        "description": "Choose a dedicated local port or named ESPHome serial proxy. Saving requires one power status query (QPW). This can cancel BLANK and reveal the image. Standby may prevent a reply. Turn the projector on and wait at least 10 seconds before testing.",
+        "data": {"model":"Projector model","device":"Serial port","poll":"Read status every 30 seconds","wiring_checked":"I checked that this port connects only to the projector","test_connection":"I agree to test now. It is safe to show the image."}
+      },
+      "reconfigure": {
+        "title": "Edit projector settings",
+        "description": "Saving requires one power status query (QPW). This can cancel BLANK and reveal the image. Turn the projector on and wait at least 10 seconds before testing. Leave periodic queries off if you use blanking.",
+        "data": {"model":"Projector model","device":"Serial port","poll":"Read status every 30 seconds","wiring_checked":"I checked that this port connects only to the projector","test_connection":"I agree to test now. It is safe to show the image."}
+      }
+    },
+    "error":{
+      "check_wiring":"Check the serial connection before continuing.",
+      "consent_required":"Allow the connection test only when it is safe to reveal the image.",
+      "invalid_port":"Choose an unused local serial port or a named ESPHome serial proxy.",
+      "no_response":"No reply. Check wiring and standby. Turn on the projector and wait at least 11 seconds before retrying.",
+      "invalid_reply":"Unexpected power reply. Check the projector model and serial port.",
+      "connection_error":"Cannot communicate with the projector. Check the adapter or serial proxy.",
+      "busy":"A query is in progress. Try again when it finishes.",
+      "retry_delay":"Wait at least 11 seconds after a failed query before trying again."
+    },
+    "abort":{"already_configured":"This serial port is already configured.","reconfigure_successful":"Settings saved."}
+  },
+  "issues": {
+    "missing_proxy": {
+      "title": "Reconnect the serial proxy for {name}",
+      "description": "The configured ESPHome entry no longer exists. Add the proxy in Devices & services, then reconfigure the projector and select its serial port."
+    }
+  },
+  "entity": {
+    "binary_sensor":{"power":{"name":"Power"}},
+    "button":{"refresh":{"name":"Read status"}},
+    "sensor":{
+      "source":{"name":"Input"},
+      "picture":{"name":"Picture mode"},
+      "checked":{"name":"Reading time"},
+      "status":{"name":"Query status","state":{"not_checked":"Not checked","on":"On","off":"Off","expired":"Expired","connection_error":"Connection error","invalid_reply":"Invalid reply","no_response":"No response"}}
+    }
+  },
+  "exceptions":{
+    "invalid_port":{"message":"The selected serial port is missing or reserved. Check the adapter and port selection."},
+    "no_response":{"message":"The projector did not reply. Check standby and allow time for lamp startup."},
+    "invalid_reply":{"message":"Unexpected projector reply. Check the model and serial wiring."},
+    "connection_error":{"message":"Cannot communicate with the projector. Check the adapter and serial port."},
+    "busy":{"message":"A status query is already in progress."},
+    "retry_delay":{"message":"Wait at least 11 seconds after a failed query before trying again."}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "entity": {
+    "button": {"refresh": {"default": "mdi:refresh"}},
+    "sensor": {
+      "source": {"default": "mdi:video-input-hdmi"},
+      "picture": {"default": "mdi:image"},
+      "status": {"default": "mdi:projector"}
+    }
+  }
+}
