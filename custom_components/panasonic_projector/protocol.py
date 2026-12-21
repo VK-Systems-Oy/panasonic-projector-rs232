@@ -142,7 +142,9 @@ REPLY_TIMEOUT = 2.0
 RETRY_DELAY = 11.0
 # Acknowledgement can precede the actual picture change. Keep the port
 # reserved while the projector applies these two settings.
-SETTING_SETTLE = 1.0
+# The PT-AT6000E can acknowledge and ignore a second freeze command
+# even after the first change is visible through QFZ.
+SETTING_SETTLE = {"OFZ": 3.0, "VPM": 1.0}
 
 
 class Status(StrEnum):
@@ -345,8 +347,8 @@ class Projector:
             if command == "POF":
                 self.cool_until = loop.time() + 85
             reply = response(command, await frame(reader, writer, command))
-            if command.startswith(("OFZ:", "VPM:")):
-                await asyncio.sleep(SETTING_SETTLE)
+            if delay := SETTING_SETTLE.get(command[:3]):
+                await asyncio.sleep(delay)
             return reply
 
     async def read(self, *, power_only: bool = False) -> Reading:

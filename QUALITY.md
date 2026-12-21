@@ -62,7 +62,9 @@ Home Assistant [selects new built-in integrations by invitation](https://contrib
 - PT-AT6000E: manual installation, connection test, power, input and picture
   reads verified on hardware. Marketplace installation verified on 0.4.0.
   The initial 0.5.0 build was installed manually and tested on the PT-AT6000E.
-  Subsequent timing changes have simulated serial coverage only.
+  On the PT-AT6000E, the second automatic startup check recovered an
+  incomplete input reply. Three consecutive freeze/resume cycles and a
+  picture mode round trip passed after adjusting the settling times.
   See the README for hardware coverage and timing limitations. Verify the
   Marketplace update from 0.4.0 after publication.
   PT-AE8000U hardware behavior remains unverified.

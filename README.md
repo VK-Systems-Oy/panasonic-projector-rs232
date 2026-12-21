@@ -115,8 +115,9 @@ or off when the state is unknown. A failed acknowledgment can mean that the
 command ran but the reply was lost. Control commands are never repeated automatically.
 
 Use `select.select_option` or `switch.turn_on` / `switch.turn_off` for settings.
-Changes to input and settings are read back. Freeze and picture mode changes
-have a one-second settling time before verification. If the reported value
+Changes to input and settings are read back. The integration reserves the port
+for three seconds after a freeze command and one second after a picture mode
+command before verification. If the reported value
 still differs, the integration checks once more one second later. A persistent
 mismatch raises an error. Extended settings expire within 60 seconds.
 
@@ -177,6 +178,8 @@ automations before removing obsolete registry entries.
 
 - **Power on but no source:** the PT-AT6000E sometimes reported power before
   the input was ready at the 11-second check. Allow the second check to finish.
+  A source finishing its HDMI handshake can still change the picture preset.
+  Read status again once the signal is stable if the preset matters.
   If you turned on the projector externally, use **Read status** after warm-up.
   An incomplete `read_status` action raises an error.
 - **Setting not confirmed:** rapid freeze changes and picture mode changes

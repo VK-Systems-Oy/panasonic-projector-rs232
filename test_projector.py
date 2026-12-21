@@ -82,7 +82,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await monitor.setting("freeze", "On"), "On")
             self.assertEqual(await monitor.setting("picture_mode", "Normal"), "Normal")
             self.assertEqual(
-                [c.args[0] for c in sleep.await_args_list], [11, 11, 1, 1, 1, 1]
+                [c.args[0] for c in sleep.await_args_list], [11, 11, 3, 1, 1, 1]
             )
         self.assertFalse(expected)
         await monitor.close()
