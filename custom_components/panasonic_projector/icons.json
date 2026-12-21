@@ -1,10 +1,13 @@
 {
   "entity": {
     "button": {"refresh": {"default": "mdi:refresh"}},
-    "sensor": {
-      "source": {"default": "mdi:video-input-hdmi"},
-      "picture": {"default": "mdi:image"},
-      "status": {"default": "mdi:projector"}
+    "media_player":{"projector":{"default":"mdi:projector"}},
+    "switch":{"freeze":{"default":"mdi:snowflake"}},
+    "select": {
+      "picture_mode":{"default":"mdi:image"},
+      "format_3d":{"default":"mdi:glasses"},
+      "waveform":{"default":"mdi:waveform"},
+      "sleep_timer":{"default":"mdi:timer-outline"}
     }
   }
 }

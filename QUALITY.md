@@ -1,4 +1,4 @@
-# Integration quality review — 0.4.0
+# Integration quality review — 0.5.0
 
 Release target: [Home Assistant Marketplace](https://contributors.home-assistant.io/marketplace/guides/integrations/).
 Use all applicable [quality rules through Platinum](https://contributors.home-assistant.io/core/quality-scale/rules/)
@@ -12,8 +12,9 @@ Home Assistant [selects new built-in integrations by invitation](https://contrib
   `config-flow-test-coverage`, `dependency-transparency`, `docs-high-level-description`,
   `docs-installation-instructions`, `docs-removal-instructions`, `entity-event-setup`,
   `entity-unique-id`, `has-entity-name`, `runtime-data`.
-- No custom actions, conditions or triggers: `action-setup`, `docs-actions`,
-  `docs-conditions`, `docs-triggers`.
+- `action-setup`, `docs-actions`: register platform entity services during
+  integration setup. See the README for targets, parameters and responses.
+  No custom conditions or triggers: `docs-conditions`, `docs-triggers`.
 - `unique-config-entry`: Home Assistant's entry match check rejects duplicate
   endpoints. Port checks also resolve known aliases. There is no per-unit
   identity across different adapters.
@@ -42,7 +43,7 @@ Home Assistant [selects new built-in integrations by invitation](https://contrib
 - Proposed exceptions: `discovery`, `discovery-update-info` (adapter identity
   cannot identify the projector); `dynamic-devices`, `stale-devices` (one
   manually configured device per entry).
-- `entity-disabled-by-default`: the timestamp and status explain stale readings;
+- `entity-disabled-by-default`: waveform monitoring is opt-in;
   automatic updates are opt-in. `repair-issues`: report a deleted proxy and
   clear the issue after reconfiguration. Temporary outages use setup retries.
 
@@ -59,5 +60,8 @@ Home Assistant [selects new built-in integrations by invitation](https://contrib
   hassfest and HACS workflows. Verify the release tag matches the manifest version and test
   installation and updates through Marketplace before catalog submission.
 - PT-AT6000E: manual installation, connection test, power, input and picture
-  reads verified on hardware. Two standby queries returned off. Marketplace
-  installation and PT-AE8000U hardware behavior remain unverified.
+  reads verified on hardware. Marketplace installation verified on 0.4.0.
+  Version 0.5.0 was installed manually and tested on the PT-AT6000E.
+  See the README for hardware coverage and timing limitations. Verify the
+  Marketplace update from 0.4.0 after publication.
+  PT-AE8000U hardware behavior remains unverified.

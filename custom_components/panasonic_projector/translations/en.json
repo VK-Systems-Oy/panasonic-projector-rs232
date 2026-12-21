@@ -31,21 +31,38 @@
     }
   },
   "entity": {
-    "binary_sensor":{"power":{"name":"Power"}},
+    "remote":{"remote":{"name":"Remote"}},
+    "switch":{"freeze":{"name":"Freeze"}},
     "button":{"refresh":{"name":"Read status"}},
-    "sensor":{
-      "source":{"name":"Input"},
-      "picture":{"name":"Picture mode"},
-      "checked":{"name":"Reading time"},
-      "status":{"name":"Query status","state":{"not_checked":"Not checked","on":"On","off":"Off","expired":"Expired","connection_error":"Connection error","invalid_reply":"Invalid reply","no_response":"No response"}}
+    "select":{
+      "picture_mode":{"name":"Picture mode"},
+      "sleep_timer":{"name":"Sleep timer"},
+      "format_3d":{"name":"3D input format"},
+      "waveform":{"name":"Waveform monitor"}
     }
   },
+  "services":{
+    "read_status":{"name":"Read status","description":"Read power, input and picture mode now. Any command can reveal a blanked image.","fields":{"extended":{"name":"Include additional settings","description":"Also read freeze, sleep timer, 3D input format and waveform while on."}}},
+    "read_blank":{"name":"Read blanking status","description":"Request the BLANK flag. This query can itself reveal the image."},
+    "read_gamma":{"name":"Read gamma point","description":"Read one point of the selected gamma curve.","fields":{"channel":{"name":"Channel"},"point":{"name":"Point"}}},
+    "set_gamma":{"name":"Set gamma point","description":"Change a calibration point. Record the original value first.","fields":{"channel":{"name":"Channel"},"point":{"name":"Point"},"value":{"name":"Value","description":"Input: 1 to 99. Output: 0 to 255."}}},
+    "load_lens_memory":{"name":"Load lens memory","description":"Move the lens to a saved position.","fields":{"slot":{"name":"Memory slot"}}},
+    "set_trigger":{"name":"Set trigger output","description":"Set an output configured for RS-232C command link. Connected equipment may move.","fields":{"output":{"name":"Output"},"high":{"name":"High","description":"Enable for high, disable for low."}}}
+  },
   "exceptions":{
+    "unknown_power":{"message":"Read status before toggling power or use an explicit on or off command."},
+    "unknown_freeze":{"message":"Read extended status before toggling freeze or use an explicit on or off command."},
+    "cooling":{"message":"Allow 85 seconds for lamp cooling before turning on."},
+    "blank_delay":{"message":"Wait at least three seconds between BLANK commands."},
+    "invalid_key":{"message":"Use valid remote keys, at most 32 presses and a delay of 0–5 seconds. Send BLANK alone. Holding keys is unsupported."},
+    "rejected":{"message":"The projector rejected the command (ER401). Check the model and setting."},
+    "invalid_setting":{"message":"The selected value is outside the supported range."},
+    "unconfirmed":{"message":"The projector did not confirm the requested setting. Read status before retrying."},
     "invalid_port":{"message":"The selected serial port is missing or reserved. Check the adapter and port selection."},
     "no_response":{"message":"The projector did not reply. Check standby and allow time for lamp startup."},
     "invalid_reply":{"message":"Unexpected projector reply. Check the model and serial wiring."},
     "connection_error":{"message":"Cannot communicate with the projector. Check the adapter and serial port."},
-    "busy":{"message":"A status query is already in progress."},
-    "retry_delay":{"message":"Wait at least 11 seconds after a failed query before trying again."}
+    "busy":{"message":"Another projector command is in progress."},
+    "retry_delay":{"message":"Wait at least 11 seconds after lamp startup or a failed command before trying again."}
   }
 }

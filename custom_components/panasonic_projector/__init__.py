@@ -1,4 +1,4 @@
-"""On-demand status for Panasonic serial projectors."""
+"""Control and monitor Panasonic serial projectors."""
 
 import asyncio
 import logging
@@ -7,17 +7,44 @@ from collections.abc import Callable
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
 
+from .actions import register
 from .const import DOMAIN, available_port, proxy_endpoint
-from .protocol import Projector, Reading, Status, check_transport
+from .protocol import (
+    SETTINGS,
+    CommandError,
+    Projector,
+    Reading,
+    Status,
+    check_transport,
+    setting_command,
+)
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+PLATFORMS = [
+    Platform.BUTTON,
+    Platform.MEDIA_PLAYER,
+    Platform.REMOTE,
+    Platform.SELECT,
+    Platform.SWITCH,
+]
 EXPIRY = 60
 POLL_INTERVAL = 30
 _LOGGER = logging.getLogger(__name__)
 type ProjectorEntry = ConfigEntry[Monitor]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    register(hass)
+    return True
 
 
 async def resolve_port(hass: HomeAssistant, entry: ProjectorEntry) -> str | None:
@@ -54,9 +81,102 @@ class Monitor:
         self.expiry: asyncio.TimerHandle | None = None
         self.task: asyncio.Task[None] | None = None
         self.failed = False
+        self.settings: dict[str, str] = {}
+        self.timers: dict[str, asyncio.TimerHandle] = {}
+        self.followup: asyncio.Task[None] | None = None
+
+    def clear_setting(self, name: str) -> None:
+        self.settings.pop(name, None)
+        if timer := self.timers.pop(name, None):
+            timer.cancel()
+        self.notify()
+
+    async def command(self, command: str) -> str:
+        port = await resolve_port(self.hass, self.entry)
+        if not port:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="invalid_port"
+            )
+        self.projector.port = port
+        try:
+            return await self.projector.execute(command)
+        except CommandError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key=err.args[0]
+            ) from err
+        except ValueError as err:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_setting"
+            ) from err
+        finally:
+            self.notify()
+
+    async def toggle_power(self) -> None:
+        """Do not infer a direction from a missing or expired power state."""
+        state = self.reading.power
+        if state is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="unknown_power"
+            )
+        await self.power(not state)
+
+    async def power(self, on: bool) -> None:
+        await self.command("PON" if on else "POF")
+        if self.expiry:
+            self.expiry.cancel()
+        self.publish(Reading(Status.NEVER))
+        if self.followup:
+            self.followup.cancel()
+        self.followup = self.entry.async_create_background_task(
+            self.hass, self.verify_power(11 if on else 2), "Verify projector power"
+        )
+
+    async def verify_power(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        if not self.projector.pause_poll:
+            await self.refresh()
+
+    async def setting(self, name: str, option: str | None = None) -> str:
+        _, query, options = SETTINGS[name]
+        if option is not None:
+            code = next((k for k, v in options.items() if v == option), None)
+            if code is None:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="invalid_setting"
+                )
+            await self.command(setting_command(name, code))
+        if name == "picture_mode":
+            result = await self.refresh()
+            if (
+                result.picture is None
+                or option is not None
+                and result.picture != option
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="unconfirmed"
+                )
+            return result.picture
+        self.clear_setting(name)
+        value = options[await self.command(query)]
+        self.settings[name] = value
+        self.timers[name] = self.hass.loop.call_later(EXPIRY, self.clear_setting, name)
+        self.notify()
+        if option is not None and value != option:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="unconfirmed"
+            )
+        return value
 
     def publish(self, reading: Reading) -> None:
+        if reading.power is not True:
+            self.settings.clear()
+            for timer in self.timers.values():
+                timer.cancel()
+            self.timers.clear()
         self.reading = reading
+        self.notify()
+
+    def notify(self) -> None:
         for listener in tuple(self.listeners):
             listener()
 
@@ -91,9 +211,15 @@ class Monitor:
     async def poll(self) -> None:
         while True:
             await asyncio.sleep(POLL_INTERVAL)
-            await self.refresh()
+            if not self.projector.pause_poll:
+                await self.refresh()
 
     async def close(self) -> None:
+        if self.followup:
+            self.followup.cancel()
+            await asyncio.gather(self.followup, return_exceptions=True)
+        for timer in self.timers.values():
+            timer.cancel()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)

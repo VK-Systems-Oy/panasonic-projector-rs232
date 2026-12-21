@@ -1,10 +1,10 @@
 # Panasonic Projector RS-232
 
-Read power, selected input and picture mode from a Panasonic home cinema
-projector in Home Assistant. This custom integration works locally through
+Control a Panasonic home cinema projector in Home Assistant. Set power, select
+an input, change picture settings or navigate menus. This integration works locally through
 a dedicated serial adapter or a named ESPHome serial proxy.
 
-**Any query can cancel BLANK and reveal the projected image.** Automatic
+**Any command can cancel BLANK and reveal the projected image.** Automatic
 updates are off by default. Saving or changing settings requires a one-time
 connection test. Home Assistant restarts and entry reloads do not repeat it.
 
@@ -18,7 +18,10 @@ connection test. Home Assistant restarts and entry reloads do not repeat it.
 The PT-AT6000E was tested through an ESPHome serial proxy. It reported power,
 input and picture mode while on, and replied `000` to two standby queries
 after cooling. The PT-AE8000U has not been tested on hardware. Both manuals specify
-the same framing, timing and reply codes for the three queries used here.
+the same serial command tables. PT-AT6000E hardware checks included power
+control, HDMI 1 and 2, picture mode, freeze, blanking, sleep timer, 3D Auto,
+menu and back acknowledgments, extended status and gamma reads. Gamma writes,
+lens movement and trigger outputs were not tested on hardware.
 The model selection identifies the device in Home Assistant.
 
 Other Panasonic models require separate review. For example, the
@@ -57,7 +60,7 @@ Requires Home Assistant Core 2026.12.2 or newer.
    Either `000` or `001` verifies communication. Standby may prevent a reply.
    Failed tests leave settings unchanged. Check the connection and approve
    a new attempt after at least 11 seconds. Consent is never saved.
-5. Press **Read status** to populate the sensors. Check the input and picture
+5. Press **Read status** to populate the player and picture mode. Check the input and picture
    mode against the projector. The connection test cannot identify the model.
 
 Use **Reconfigure** on the integration entry to change these settings.
@@ -73,11 +76,13 @@ programs, aliases and other configuration formats can escape detection.
 | Entity | Meaning |
 | --- | --- |
 | Read status | Button that starts one query sequence |
-| Power | Binary sensor; only an explicit `000` reply means off |
-| Input | Selected connector, such as HDMI 1; signal presence is unknown |
-| Picture mode | Selected picture preset, such as Rec. 709 |
-| Query status | Diagnostic result of the latest query, including errors and expiry |
-| Reading time | Timestamp of the power reply for the current snapshot; retained on expiry |
+| Media player | Power and source: HDMI 1–3, Component, Computer, S-Video or Video. The source identifies the connector, not signal presence. Attributes: `query_status`, `last_read`, `polling_paused`. |
+| Remote | Named keys and power. See below. |
+| Picture mode | Normal, Dynamic, Rec. 709, D-Cinema, Cinema 1, Cinema 2 or Game |
+| Freeze | Freeze or resume the image |
+| Sleep timer | Off or 60–240 minutes in 30-minute steps |
+| 3D input format | Auto, Native, Side by side or Top and bottom |
+| Waveform monitor | Off, full scan or single line for Y/R/G/B. Disabled by default. |
 
 The integration opens the port at 9600 baud, 8N1, without flow control.
 At startup it opens and closes the adapter without sending a command.
@@ -85,32 +90,91 @@ An unreachable adapter triggers a Home Assistant setup retry.
 During a status read,
 it sends `QPW` and, for an on reply, `QIN` and `QPM` in sequence. It waits
 for each reply before continuing and closes the port after each sequence.
-It sends no control commands. Optional polling waits 30 seconds between
+Optional polling waits 30 seconds between
 reads. Snapshots expire after 60 seconds; press the button for a fresh reading.
 
 Missing values are unknown before the first read and after normal expiry.
-A failed query makes missing measurements unavailable. Earlier valid replies
+A failed query leaves missing values unknown, keeping explicit power commands
+available even if standby suppresses replies. Earlier valid replies
 from the same sequence remain visible until expiry. A partial read reports
 an error on the button. Standby can suppress all replies, so silence alone
 cannot establish power state. Cooling and lamp warm-up are not distinguished.
 
-### Example
+### Controls and timing
 
-Add **Read status**, **Power** and **Input** to a dashboard to check the
-selected connector before troubleshooting a source. To refresh from a script,
-use the standard button action with your actual entity ID:
+Use `media_player.turn_on`, `media_player.turn_off` and `media_player.select_source`.
+After power on, commands are blocked for 11 seconds. After power off, this
+entry rejects power on for 85 seconds. These timers start when sending the
+command and reset on entry reload. The projector also protects its lamp.
+After acknowledged power changes a status check runs after 11 or 2 seconds,
+respectively. Power remains unknown until an actual reply. Use explicit on
+or off when the state is unknown. A failed acknowledgment can mean that the
+command ran but the reply was lost. Commands are never retried automatically.
+
+Use `select.select_option` or `switch.turn_on` / `switch.turn_off` for settings.
+Changes to input and settings are read back. An unexpected value raises
+an error. Extended settings are refreshed on demand and expire within 60 seconds.
+
+`remote.send_command` accepts one key or a list: `menu`, `enter`, `back`,
+`up`, `down`, `left`, `right`, `lens`, `default`, `function`, `blank`,
+`picture`, `memory`, `aspect`, `picture_adjust`, `color_management`,
+`viera_link`, `sub_menu`, `keystone`, `advanced`, `auto_setup`, `3d_settings`.
+`default` can reset the selected setting. `lens` displays a test pattern.
+`auto_setup` requires a compatible RGB signal. VIERA Link functions require
+compatible equipment. Limit: 32 presses including repeats, 0–5 seconds
+between keys, no hold. Send `blank` alone: this toggle pauses automatic reads
+until the next manual command or reload. Leave polling off if you use the
+physical remote for blanking. Allow at least three seconds between toggles.
+
+### Projector actions
+
+Target the projector **media player**. All reads support `response_variable`;
+results are keyed by entity ID. `read_status` fails on incomplete replies.
+It returns `power` (boolean), `source` and `picture_mode` (both null when off).
+Set `extended: true` to also read `freeze` (On/Off), `sleep_timer`, `waveform`
+and `format_3d` while on. BLANK is deliberately queried separately.
 
 ```yaml
-action: button.press
-target:
-  entity_id: button.panasonic_pt_at6000e_read_status
+- action: panasonic_projector.read_status
+  target:
+    entity_id: media_player.panasonic_pt_at6000e
+  response_variable: projector
+- condition: template
+  value_template: "{{ projector.get('media_player.panasonic_pt_at6000e', {}).get('power') is true }}"
+- action: media_player.select_source
+  target:
+    entity_id: media_player.panasonic_pt_at6000e
+  data:
+    source: HDMI 1
 ```
 
-Use ordinary state triggers and conditions with the sensors. The integration
-defines no custom actions, triggers or conditions.
+| Action in `panasonic_projector` | Parameters and behavior |
+| --- | --- |
+| `read_blank` | Returns `blank` as reported. The command itself may cancel blanking. |
+| `load_lens_memory` | `slot`: 1–6. Moves the lens. |
+| `set_trigger` | `output`: 1 or 2, `high`: boolean. Requires RS-232C command link. May move connected equipment. |
+| `read_gamma` | `channel`: `input`, `y`, `red`, `green` or `blue`; `point`: 1–15. Returns `value`. |
+| `set_gamma` | Same fields plus `value`: 1–99 for input or 0–255 for output. Record the original calibration first. |
+
+Lens memory and trigger outputs have no documented status inquiry. Gamma
+queries use the point suffix `=01` through `=15`; verify readback on your
+firmware before adjusting calibration. No arbitrary serial payloads are accepted.
+
+### Upgrading from 0.4
+
+Replace references to the old power and input sensors with the player state
+and its `source` attribute, and use the picture mode select. Query status
+and reading time are now player attributes. For automation decisions use the
+response from `read_status` as above. Update dependent dashboards and
+automations before removing obsolete registry entries.
 
 ## Troubleshooting
 
+- **Power on but no source:** the PT-AT6000E sometimes reported power before
+  the input was ready at the 11-second check. Wait another 11 seconds and use
+  **Read status**. An incomplete `read_status` action raises an error.
+- **Setting not confirmed:** rapid freeze changes and picture mode changes
+  may take time. Allow a few seconds and check extended status before retrying.
 - **No response:** check standby and lamp startup. Wait at least 11 seconds
   after a failure before retrying. Each reply has a two-second timeout.
 - **Connection error:** check adapter access, the proxy connection and port

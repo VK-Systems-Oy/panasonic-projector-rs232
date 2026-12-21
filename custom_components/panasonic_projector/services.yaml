@@ -1,0 +1,51 @@
+read_status:
+  target: &projector
+    entity:
+      integration: panasonic_projector
+      domain: media_player
+  fields:
+    extended:
+      default: false
+      selector:
+        boolean:
+read_blank:
+  target: *projector
+read_gamma:
+  target: *projector
+  fields:
+    channel: &channel
+      required: true
+      selector:
+        select:
+          options: [input, y, red, green, blue]
+    point: &point
+      required: true
+      selector:
+        number: {min: 1, max: 15, step: 1, mode: box}
+set_gamma:
+  target: *projector
+  fields:
+    channel: *channel
+    point: *point
+    value:
+      required: true
+      selector:
+        number: {min: 0, max: 255, step: 1, mode: box}
+load_lens_memory:
+  target: *projector
+  fields:
+    slot:
+      required: true
+      selector:
+        number: {min: 1, max: 6, step: 1, mode: box}
+set_trigger:
+  target: *projector
+  fields:
+    output:
+      required: true
+      selector:
+        number: {min: 1, max: 2, step: 1, mode: box}
+    high:
+      required: true
+      selector:
+        boolean:

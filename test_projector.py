@@ -37,6 +37,67 @@ FIRST = str(serial_proxy.build_url(PROXY, port_name="RS-232 Port 1"))
 
 
 class ProtocolTest(unittest.IsolatedAsyncioTestCase):
+    async def test_control_timing_and_cleanup(self):
+        hass = Mock(loop=asyncio.get_running_loop())
+        entry = Mock()
+        entry.async_create_background_task.side_effect = lambda _, coro, name: (
+            asyncio.create_task(coro, name=name)
+        )
+        monitor = Monitor(hass, entry, URL)
+        with patch.object(monitor, "command", new_callable=AsyncMock) as send:
+            await monitor.power(True)
+            send.assert_awaited_once_with("PON")
+            send.return_value = "1"
+            await monitor.setting("freeze")
+            expiry = monitor.timers["freeze"]
+            monitor.projector.pause_poll = True
+            with (
+                patch("custom_components.panasonic_projector.POLL_INTERVAL", 0.005),
+                patch.object(monitor, "refresh", new_callable=AsyncMock) as refresh,
+            ):
+                monitor.task = asyncio.create_task(monitor.poll())
+                await asyncio.sleep(0.03)
+                refresh.assert_not_awaited()
+                await monitor.close()
+            self.assertTrue(expiry.cancelled())
+            self.assertTrue(monitor.followup.cancelled())
+
+    async def test_control_frames(self):
+        self.assertEqual(len(p.KEYS), 22)
+        for command in p.CONTROLS:
+            p.validate(command)
+            self.assertEqual(p.response(command, command), command)
+        for channel in p.GAMMA:
+            for point in (1, 15):
+                query = p.gamma_command(channel, point)
+                p.validate(query)
+                for value in (1, 99) if channel == "input" else (0, 255):
+                    cmd = p.gamma_command(channel, point, value)
+                    p.validate(cmd)
+                    self.assertEqual(int(p.response(query, cmd[4:])), value)
+        for invalid in (
+            "PON\x03\x02POF",
+            "VXX:TROI2=+00001",
+            "VXX:LMLI0=+00006",
+            "QVX:AGIS0=00",
+            "QVX:AGOS0=16",
+            "VXX:AGIS0=01000",
+            "VXX:AGOS0=010256",
+            "VXX:AGOS0=01",
+            "OFZ:2",
+            "IIS:HD4",
+        ):
+            with self.assertRaises(ValueError):
+                await p.Projector(URL).execute(invalid)
+        for bad in ("AGIS0=02033", "00100", "01000", "invalid"):
+            with self.assertRaises(p.InvalidReply):
+                p.response("QVX:AGIS0=01", bad)
+        with self.assertRaises(p.InvalidReply):
+            p.response("PON", "POF")
+        with self.assertRaises(p.CommandError):
+            p.response("PON", "ER401")
+        self.assertEqual(p.response("QVX:DIFI1", "DIFI1=+00004"), "+00004")
+
     async def test_local_adapter(self):
         hass = Mock()
         hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
@@ -331,6 +392,144 @@ class FakeAux:
 
 
 class IntegrationTest(unittest.IsolatedAsyncioTestCase):
+    async def controls(self, hass, api, entry, power):
+        async def call(domain, service, entity=power, **kwargs):
+            return await hass.services.async_call(
+                domain,
+                service,
+                {"entity_id": entity, **kwargs},
+                blocking=True,
+                return_response=service.startswith("read_"),
+            )
+
+        api.answers.update({x.encode(): x.encode() for x in p.CONTROLS})
+        api.answers.update(
+            {
+                b"QSH": b"0",
+                b"QFZ": b"1",
+                b"QWM": b"4",
+                b"QOT": b"2",
+                b"QVX:DIFI1": b"DIFI1=+00003",
+                b"QVX:AGOS1=05": b"AGOS1=050123",
+                b"VXX:AGIS0=15099": b"VXX",
+            }
+        )
+        status = await call(DOMAIN, "read_status", extended=True)
+        self.assertEqual(
+            status[power],
+            {
+                "power": True,
+                "picture_mode": "Rec. 709",
+                "source": "HDMI 1",
+                "sleep_timer": "90 min",
+                "waveform": "Full scan (B)",
+                "freeze": "On",
+                "format_3d": "Side by side",
+            },
+        )
+        self.assertEqual((await call(DOMAIN, "read_blank"))[power], {"blank": False})
+        self.assertEqual(
+            (await call(DOMAIN, "read_gamma", channel="red", point=5))[power]["value"],
+            123,
+        )
+        await call(DOMAIN, "set_gamma", channel="input", point=15, value=99)
+        await call(DOMAIN, "set_trigger", output=2, high=True)
+        self.assertEqual(api.commands[-1][1], b"\x02VXX:TROI1=+00001\x03")
+        await call(DOMAIN, "load_lens_memory", slot=6)
+        self.assertEqual(api.commands[-1][1], b"\x02VXX:LMLI0=+00005\x03")
+        await call("media_player", "select_source", source="HDMI 1")
+        self.assertEqual(hass.states.get(power).attributes["source"], "HDMI 1")
+        for mode, option in (
+            ("picture_mode", "Rec. 709"),
+            ("sleep_timer", "90 min"),
+            ("3d_input_format", "Side by side"),
+        ):
+            await call(
+                "select",
+                "select_option",
+                f"select.panasonic_pt_at6000e_{mode}",
+                option=option,
+            )
+        freeze = "switch.panasonic_pt_at6000e_freeze"
+        with self.assertRaises(HomeAssistantError):
+            await call(
+                "select",
+                "select_option",
+                "select.panasonic_pt_at6000e_picture_mode",
+                option="Normal",
+            )
+        with self.assertRaises(HomeAssistantError):
+            await call("switch", "turn_off", freeze)
+        await call("switch", "turn_on", freeze)
+        self.assertTrue(hass.states.is_state(freeze, "on"))
+        api.answers[b"QFZ"] = b"0"
+        await call("switch", "turn_off", freeze)
+        self.assertTrue(hass.states.is_state(freeze, "off"))
+        api.answers[b"QFZ"] = b"1"
+        await call("switch", "toggle", freeze)
+        self.assertTrue(hass.states.is_state(freeze, "on"))
+        remote = "remote.panasonic_pt_at6000e_remote"
+        await call(
+            "remote", "send_command", remote, command=["menu", "back"], delay_secs=0
+        )
+        self.assertEqual(
+            [x[1] for x in api.commands[-2:]], [b"\x02OMN\x03", b"\x02OBK\x03"]
+        )
+        await call("remote", "send_command", remote, command="blank")
+        monitor = entry.runtime_data
+        self.assertTrue(monitor.projector.pause_poll)
+        count = len(api.commands)
+        await monitor.verify_power(0)
+        self.assertEqual(len(api.commands), count)
+        with self.assertRaises(HomeAssistantError):
+            await call("remote", "send_command", remote, command="blank")
+        with self.assertRaises(HomeAssistantError):
+            await call("remote", "send_command", remote, command=["menu", "PON"])
+        with self.assertRaises(HomeAssistantError):
+            await call(DOMAIN, "set_gamma", channel="input", point=1, value=100)
+        with self.assertRaises(HomeAssistantError):
+            await call("media_player", "select_source", source="invalid")
+        with self.assertRaises(HomeAssistantError):
+            await call("media_player", "select_source", source="HDMI 3")
+        with self.assertRaises(HomeAssistantError):
+            await monitor.command("garbage")
+        with self.assertRaises(HomeAssistantError):
+            await monitor.setting("freeze", "invalid")
+        with (
+            patch(
+                "custom_components.panasonic_projector.resolve_port", return_value=None
+            ),
+            self.assertRaises(HomeAssistantError),
+        ):
+            await monitor.command("PON")
+        await call("media_player", "turn_on")
+        for domain, entity in (
+            ("remote", remote),
+            ("media_player", power),
+            ("switch", freeze),
+        ):
+            with self.assertRaises(HomeAssistantError):
+                await call(domain, "toggle", entity)
+        with self.assertRaises(HomeAssistantError):
+            await call(DOMAIN, "read_status")
+        monitor.projector.retry_after = 0
+        await monitor.verify_power(0)
+        self.assertTrue(hass.states.is_state(power, "on"))
+        await call("media_player", "turn_off")
+        with self.assertRaises(HomeAssistantError):
+            await call("media_player", "turn_on")
+        monitor.projector.cool_until = 0
+        await call("remote", "turn_on", remote)
+        monitor.projector.retry_after = 0
+        await call("remote", "turn_off", remote)
+        api.answers[b"QPW"] = b"000"
+        self.assertFalse((await call(DOMAIN, "read_status"))[power]["power"])
+        monitor.projector.cool_until = 0
+        await call("media_player", "toggle")
+        self.assertEqual(api.commands[-1][1], b"\x02PON\x03")
+        monitor.projector.retry_after = 0
+        api.answers[b"QPW"] = b"001"
+
     async def test_configure_query_and_unload(self):
         with tempfile.TemporaryDirectory() as root:
             await asyncio.to_thread(
@@ -425,7 +624,7 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         await hass.async_block_till_done()
         self.assertEqual(api.commands, [(0, b"\x02QPW\x03")])
         api.commands.clear()
-        power = "binary_sensor.panasonic_pt_at6000e_power"
+        power = "media_player.panasonic_pt_at6000e"
         self.assertTrue(hass.states.is_state(power, "unknown"))
         await hass.services.async_call(
             "button",
@@ -435,7 +634,7 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(hass.states.is_state(power, "on"))
         self.assertTrue(
-            hass.states.is_state("sensor.panasonic_pt_at6000e_picture_mode", "Rec. 709")
+            hass.states.is_state("select.panasonic_pt_at6000e_picture_mode", "Rec. 709")
         )
         self.assertEqual(
             [x[1] for x in api.commands],
@@ -453,6 +652,7 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(duplicate["reason"], "already_configured")
         self.assertEqual(len(api.commands), 3)
+        await self.controls(hass, api, entry, power)
 
         async def press():
             await hass.services.async_call(
@@ -473,7 +673,7 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(p, "REPLY_TIMEOUT", 0.08):
             with self.assertRaises(HomeAssistantError):
                 await press()
-        self.assertTrue(hass.states.is_state(power, "unavailable"))
+        self.assertTrue(hass.states.is_state(power, "unknown"))
         with self.assertRaises(HomeAssistantError):
             await press()
         entry.runtime_data.projector.retry_after = 0
